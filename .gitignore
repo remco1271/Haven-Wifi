@@ -1,0 +1,7 @@
+bin/
+obj/
+.vs/
+*.user
+publish/
+# Survey data holds neighbours' network names and positions: keep it out of git.
+surveys/
