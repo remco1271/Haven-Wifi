@@ -44,3 +44,4 @@ cards, and the real GPS. Do a five-minute trial on the laptop before the full su
 
 - Map: © OpenStreetMap contributors, ODbL
 - Aerial photo: PDOK / Beeldmateriaal Nederland, CC BY 4.0
+- App icon: [Wi-Fi icon by Icons8](https://icons8.com)
