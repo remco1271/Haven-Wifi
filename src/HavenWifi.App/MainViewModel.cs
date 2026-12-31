@@ -46,6 +46,8 @@ public sealed partial class CardViewModel(IWifiScanner scanner) : ObservableObje
 }
 
 public sealed record NetworkRow(string Ssid, string Bssid, string Band, int Channel, int Width, int Rssi, string Card, string Station, string Security, string Busy, bool IsTarget);
+/// <summary>One line in the list of things at the clicked spot. Marker is null for a measurement.</summary>
+public sealed record MapHit(string Key, string Title, string Text, MapMarker? Marker);
 public sealed record PlanRow(string Station, string Band, string Now, string New, string Power, string Why);
 public sealed record Choice<T>(string Text, T Value) { public override string ToString() => Text; }
 
@@ -66,7 +68,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private SurveyStore _store = null!;
     private PlanResult? _plan;
     private bool _mapDirty = true, _mapBusy, _reloadingChoices;
-    private DateTime _lastMap;
+    private DateTime _lastMap, _lastDetail;
+    private MapOverlay _overlay = MapOverlay.Empty;
 
     public bool Demo { get; }
     public HarbourMap Map { get; }
@@ -74,12 +77,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public event Action<MapOverlay>? OverlayChanged;
     public event Action<Pt?, double>? GpsMoved;
+    /// <summary>Everything selected on the map, and the one that is open.</summary>
+    public event Action<IEnumerable<string>, string?>? SelectionChanged;
 
     public ObservableCollection<CardViewModel> Cards { get; } = [];
     public ObservableCollection<NetworkRow> Networks { get; } = [];
     public ObservableCollection<PlanRow> PlanRows { get; } = [];
     public ObservableCollection<Finding> Findings { get; } = [];
     public ObservableCollection<LegendItem> Legend { get; } = [];
+    public ObservableCollection<MapHit> Hits { get; } = [];
     public ObservableCollection<string> GpsPorts { get; } = [];
     public ObservableCollection<Choice<string?>> SsidChoices { get; } = [];
     public ObservableCollection<Choice<string?>> CardChoices { get; } = [];
@@ -111,6 +117,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private NetworkRow? _selectedNetwork;
     [ObservableProperty] private bool _showSingle;
     [ObservableProperty] private int _tab;
+    [ObservableProperty] private MapHit? _selectedHit;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasDetail))] private Details? _detail;
+    [ObservableProperty] private string _detailHint = NothingSelected;
+    public bool HasDetail => Detail is not null;
+    private const string NothingSelected = "Click a station or a measurement (dot) on the map.";
 
     public string RecordText => Recording ? "Stop recording" : "Start recording";
 
@@ -151,6 +162,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UseSurvey(SurveyStore store)
     {
         _store = store; _plan = null;
+        ClearSelection();
         foreach (var c in Cards) c.LastSaved = null;
         PlanRows.Clear(); Findings.Clear(); PlanFolder = null;
         PlanSummary = "No plan yet. Walk the jetties while recording, then press Make channel plan.";
@@ -272,6 +284,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             GpsDetail = "No position for " + (int)(DateTimeOffset.Now - f.Time).TotalSeconds + " s";
             GpsMoved?.Invoke(null, 0);
         }
+        // The signal of an open station changes with every scan.
+        if (Tab == DetailsTab && SelectedHit?.Marker is not null && DateTime.UtcNow - _lastDetail > TimeSpan.FromSeconds(3)) ShowDetail();
         // Redrawing the colours for every scan would be wasteful while walking.
         if (_mapDirty && !_mapBusy && DateTime.UtcNow - _lastMap > TimeSpan.FromSeconds(Recording ? 4 : .5)) _ = RefreshMapAsync();
     }
@@ -588,7 +602,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var q = new MapQuery(Mode.Value, Band.Value, Ssid?.Value, ShowSingle ? SelectedNetwork?.Bssid : null, CardFilter?.Value);
             var (info, data, plan) = (Snapshot(), _store.Measurements, _plan);
             var (overlay, legend) = await Task.Run(() => OverlayBuilder.Build(q, info, data, plan, Map));
+            _overlay = overlay;
             OverlayChanged?.Invoke(overlay);
+            RefreshSelection();
             Legend.Clear();
             foreach (var l in legend) Legend.Add(l);
         }
@@ -601,6 +617,71 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Name = _store.Info.Name, Created = _store.Info.Created, Demo = _store.Info.Demo, TargetSsids = [.. _store.Info.TargetSsids],
         Stations = [.. _store.Info.Stations.Select(s => new Station { Id = s.Id, Name = s.Name, Lat = s.Lat, Lon = s.Lon, Outdoor = s.Outdoor, Notes = s.Notes, Bssids = [.. s.Bssids] })]
     };
+
+    // ---- selection on the map ----
+
+    private const int DetailsTab = 2, MaxHits = 50;
+
+    /// <summary>A station opens at once. Measurements are listed first, because many can lie at one spot.</summary>
+    public void Select(MapMarker? marker, IReadOnlyList<string> measurements)
+    {
+        ClearSelection();
+        if (marker is null && measurements.Count == 0) return;
+        if (marker is not null) Hits.Add(new(marker.Key, marker.Title, marker.Estimated ? "Station, not marked yet" : "Station", marker));
+        var byId = _store.Measurements.ToDictionary(m => m.Id);
+        foreach (var id in measurements.Where(byId.ContainsKey).Take(MaxHits))
+        {
+            var m = byId[id];
+            var best = m.Scans.SelectMany(s => s.Readings).Where(r => _store.Info.TargetSsids.Contains(r.Ssid)).MaxBy(r => r.Rssi);
+            Hits.Add(new(id, DetailBuilder.MeasurementTitle(m), (m.Kind == "point" ? "By button" : "Walking") + (best is null ? ", no own network" : $", best own {best.Rssi} dBm"), null));
+        }
+        DetailHint = marker is not null ? "" : Hits.Count == 1 ? "Click the measurement in the list to open it."
+            : $"{measurements.Count} measurements here{(measurements.Count > MaxHits ? $", nearest {MaxHits} listed" : "")}. Click one in the list to open it.";
+        if (marker is not null) SelectedHit = Hits[0];
+        Tab = DetailsTab;
+        ShowSelection();
+    }
+
+    private void ClearSelection()
+    {
+        SelectedHit = null; Detail = null; DetailHint = NothingSelected;
+        Hits.Clear();
+        ShowSelection();
+    }
+
+    private void ShowSelection() => SelectionChanged?.Invoke(Hits.Where(h => h.Marker is null).Select(h => h.Key), SelectedHit?.Key);
+
+    partial void OnSelectedHitChanged(MapHit? value)
+    {
+        if (value is null) return;
+        DetailHint = "";
+        ShowDetail();
+        ShowSelection();
+    }
+
+    private void ShowDetail()
+    {
+        _lastDetail = DateTime.UtcNow;
+        if (SelectedHit is not { } hit) return;
+        var data = _store.Measurements;
+        if (hit.Marker is { } k)
+        {
+            // Read the marker again: its name or BSSIDs may have been edited since the click.
+            k = _overlay.Markers.FirstOrDefault(m => m.Key == hit.Key) ?? k;
+            var station = _store.Info.Stations.FirstOrDefault(s => s.Id == k.StationId);
+            Detail = DetailBuilder.Station(station?.Name ?? k.Title, station, station?.Bssids ?? k.Bssids, _store.Info, data, _plan, Live());
+        }
+        else if (data.FirstOrDefault(m => m.Id == hit.Key) is { } m) Detail = DetailBuilder.Measurement(m, _store.Info);
+    }
+
+    /// <summary>After the map changed: drop the selection if something in it was deleted, else show the new facts.</summary>
+    private void RefreshSelection()
+    {
+        if (Hits.Count == 0) return;
+        var keys = _overlay.Markers.Select(m => m.Key).Concat(_overlay.Dots.Select(d => d.Id)).ToHashSet();
+        if (Hits.Any(h => !keys.Contains(h.Key))) ClearSelection();
+        else ShowDetail();
+    }
 
     // ---- plan ----
 

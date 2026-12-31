@@ -18,6 +18,8 @@ public partial class MainWindow : Window, IUi
         _vm = new MainViewModel(this, demo, map, photo);
         _vm.OverlayChanged += o => MapControl.Overlay = o;
         _vm.GpsMoved += (p, a) => MapControl.SetGps(p, a);
+        MapControl.Clicked += _vm.Select;
+        _vm.SelectionChanged += MapControl.SetSelection;
         DataContext = _vm;
         Closing += (_, _) => _vm.Dispose();
     }
@@ -27,6 +29,8 @@ public partial class MainWindow : Window, IUi
     private void ZoomIn_Click(object s, RoutedEventArgs e) => MapControl.Zoom(1.4);
     private void ZoomOut_Click(object s, RoutedEventArgs e) => MapControl.Zoom(1 / 1.4);
     private void Fit_Click(object s, RoutedEventArgs e) { MapControl.Follow = false; FollowBox.IsChecked = false; MapControl.FitArea(); }
+
+    private void Hits_SelectionChanged(object s, SelectionChangedEventArgs e) => DetailScroll.ScrollToTop();
 
     private void Map_RightClick(object sender, MouseButtonEventArgs e)
     {

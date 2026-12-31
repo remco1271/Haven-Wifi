@@ -181,6 +181,83 @@
           </Grid>
         </DockPanel>
       </TabItem>
+      <TabItem Header="Details" Padding="12,6">
+        <DockPanel Margin="8">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding DetailHint}" TextWrapping="Wrap" Margin="0,0,0,6">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
+            </TextBlock.Style>
+          </TextBlock>
+          <ListBox x:Name="HitList" DockPanel.Dock="Top" ItemsSource="{Binding Hits}" SelectedItem="{Binding SelectedHit}" SelectionChanged="Hits_SelectionChanged" MaxHeight="190" Margin="0,0,0,10"
+                   BorderBrush="{StaticResource Line}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="At this spot">
+            <ListBox.Style>
+              <Style TargetType="ListBox"><Style.Triggers><DataTrigger Binding="{Binding Hits.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style>
+            </ListBox.Style>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="4,5">
+                  <TextBlock DockPanel.Dock="Left" Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                  <TextBlock Text="{Binding Text}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" Visibility="{Binding HasDetail, Converter={StaticResource Vis}}">
+            <StackPanel DataContext="{Binding Detail}" Margin="0,0,6,0">
+              <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding Subtitle}" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+              <ItemsControl ItemsSource="{Binding Channels}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Background="#EAF2F7" CornerRadius="4" Padding="10,7" Margin="0,0,0,6">
+                      <StackPanel>
+                        <TextBlock Text="{Binding Band}" Foreground="{StaticResource Muted}"/>
+                        <TextBlock Text="{Binding Now}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Load}" TextWrapping="Wrap">
+                          <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Suggested}" TextWrapping="Wrap" Margin="0,4,0,0">
+                          <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Accent}"/><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,2,0,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Margin="0,2">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+                      <TextBlock Text="{Binding Label}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Style="{StaticResource Head}" Text="{Binding NetworksTitle}" TextWrapping="Wrap" Margin="0,12,0,4"/>
+              <ItemsControl ItemsSource="{Binding Networks}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,5">
+                      <StackPanel>
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Signal}" FontWeight="SemiBold" Margin="8,0,0,0"/>
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><DataTrigger Binding="{Binding Own}" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                          </TextBlock>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Radio}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding More}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
     </TabControl>
   </Grid>
 </Window>

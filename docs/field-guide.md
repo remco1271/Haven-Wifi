@@ -22,6 +22,15 @@
 
 Everything is saved at once, so an empty battery costs at most the last measurement.
 
+## Look something up on the map
+
+- **Station:** click its symbol or name. The **Details** tab on the right shows its channels per band, how busy they are, the
+  suggested channel and power (once there is a plan), its signal and its networks.
+- **Measurement:** click a dot. The measurements at that spot turn yellow and are listed in **Details**; click one in the list to
+  open it. It shows the time, position, and every network heard there.
+
+Click an empty spot to clear the selection. Zoom in if many dots lie close together.
+
 ## Make the plan
 
 Press **Make channel plan**. The program saves a folder `plan <date> <time>` inside the survey, with:

@@ -27,7 +27,7 @@ public static class OverlayBuilder
 
     public static (MapOverlay Overlay, List<LegendItem> Legend) Build(MapQuery q, SurveyInfo info, IReadOnlyList<Measurement> data, PlanResult? plan, HarbourMap map)
     {
-        var dots = data.Select(m => new MapDot(map.Projection.ToLocal(m.Lat, m.Lon), m.Kind == "point")).ToList();
+        var dots = data.Select(m => new MapDot(map.Projection.ToLocal(m.Lat, m.Lon), m.Kind == "point", m.Id)).ToList();
         var signals = new SignalMap(data, map.Projection, map.SurveyArea, 3, q.Adapter);
         var latest = Planner.Latest(data);
         var aps = RadioGrouping.Build(info, latest, signals, map.Projection);
@@ -80,7 +80,7 @@ public static class OverlayBuilder
 
         // An unmarked station heard only from far away could be anywhere, so leave it off the map.
         bool Located(AccessPoint a) => !a.PositionEstimated || signals.Bins.Any(b => a.Bssids.Any(id => b.Rssi.TryGetValue(id, out var v) && v >= -65));
-        var markers = aps.Where(Located).Select(a => new MapMarker(a.Pos, a.Name, Detail(a), a.Station?.Id, a.PositionEstimated, a.PositionEstimated ? EstimatedColor : StationColor)).ToList();
+        var markers = aps.Where(Located).Select(a => new MapMarker(a.Pos, a.Name, Detail(a), a.Station?.Id, a.Bssids, a.PositionEstimated, a.PositionEstimated ? EstimatedColor : StationColor)).ToList();
         var gaps = q.Mode == MapMode.Plan && plan is not null
             ? plan.Gaps.Select(g => new MapGap(map.Projection.ToLocal(g.Lat, g.Lon), $"Weak: {g.AverageRssi:0} dBm")).ToList() : [];
         var heat = q.Mode == MapMode.MapOnly ? null : new MapHeat(signals.Origin, signals.CellSize, signals.Cols, signals.Rows, pixels);

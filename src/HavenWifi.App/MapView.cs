@@ -7,8 +7,12 @@ using HavenWifi.Core;
 
 namespace HavenWifi.App;
 
-public sealed record MapMarker(Pt Pos, string Title, string? Detail, string? StationId, bool Estimated, Color Fill);
-public sealed record MapDot(Pt Pos, bool Point);
+public sealed record MapMarker(Pt Pos, string Title, string? Detail, string? StationId, IReadOnlyList<string> Bssids, bool Estimated, Color Fill)
+{
+    /// <summary>Stays the same when the map is redrawn, also for access points that are not marked.</summary>
+    public string Key => StationId ?? Bssids.FirstOrDefault() ?? Title;
+}
+public sealed record MapDot(Pt Pos, bool Point, string Id);
 /// <summary>Coloured squares over the map; Pixels is BGRA, bottom row last.</summary>
 public sealed record MapHeat(Pt Origin, double CellSize, int Cols, int Rows, uint[] Pixels);
 public sealed record MapGap(Pt Pos, string Text);
@@ -32,10 +36,20 @@ public sealed class MapView : FrameworkElement
     private Pt _center;
     private bool _usePhoto, _fitted;
     private Point? _drag;
+    private Point _pressed;
+    private bool _moved;
+    private readonly List<(MapMarker Marker, Rect Box)> _labels = [];
+    private HashSet<string> _selected = [];
+    private string? _open;
 
     public bool Follow { get; set; }
     /// <summary>Raised when the user drags the map, so following can be switched off.</summary>
     public event Action? Dragged;
+    /// <summary>Raised for a click that was not a drag, with the station and the measurements at that spot (nearest first).</summary>
+    public event Action<MapMarker?, IReadOnlyList<string>>? Clicked;
+
+    /// <summary>Marks what is selected; open is the one of which the details are shown.</summary>
+    public void SetSelection(IEnumerable<string> keys, string? open) { _selected = [.. keys]; _open = open; InvalidateVisual(); }
 
     public MapView() { ClipToBounds = true; Focusable = true; }
 
@@ -90,8 +104,12 @@ public sealed class MapView : FrameworkElement
     public Pt ToWorld(Point p) => new(_center.X + (p.X - ActualWidth / 2) / _scale, _center.Y - (p.Y - ActualHeight / 2) / _scale);
     private Point ToScreen(Pt p) => new(ActualWidth / 2 + (p.X - _center.X) * _scale, ActualHeight / 2 - (p.Y - _center.Y) * _scale);
 
-    public string? StationAt(Point p) => _overlay.Markers.Where(m => m.StationId is not null)
-        .Select(m => (m.StationId, D: (ToScreen(m.Pos) - p).Length)).Where(x => x.D < 18).OrderBy(x => x.D).FirstOrDefault().StationId;
+    /// <summary>The station whose symbol or name is at this point.</summary>
+    public MapMarker? MarkerAt(Point p) => _overlay.Markers.Select(m => (M: m, D: (ToScreen(m.Pos) - p).Length)).Where(x => x.D < 18).OrderBy(x => x.D).FirstOrDefault().M
+        ?? _labels.LastOrDefault(l => l.Box.Contains(p)).Marker;
+    public string? StationAt(Point p) => MarkerAt(p)?.StationId;
+    public IReadOnlyList<string> MeasurementsAt(Point p) =>
+        [.. _overlay.Dots.Select(d => (d.Id, D: (ToScreen(d.Pos) - p).Length)).Where(x => x.D < 12).OrderBy(x => x.D).Select(x => x.Id)];
 
     // ---- mouse ----
 
@@ -107,13 +125,25 @@ public sealed class MapView : FrameworkElement
 
     public void Zoom(double factor) { _scale = Math.Clamp(_scale * factor, .4, 25); InvalidateVisual(); }
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { Focus(); _drag = e.GetPosition(this); CaptureMouse(); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { _drag = null; ReleaseMouseCapture(); }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { Focus(); _drag = _pressed = e.GetPosition(this); _moved = false; CaptureMouse(); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        var click = _drag is not null && !_moved;
+        _drag = null;
+        ReleaseMouseCapture();
+        if (click) Clicked?.Invoke(MarkerAt(_pressed), MeasurementsAt(_pressed));
+    }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_drag is not { } from || e.LeftButton != MouseButtonState.Pressed) return;
         var to = e.GetPosition(this);
-        if ((to - from).Length < 3) return;
+        if (_drag is not { } from || e.LeftButton != MouseButtonState.Pressed)
+        {
+            Cursor = MarkerAt(to) is not null || MeasurementsAt(to).Count > 0 ? Cursors.Hand : null;
+            return;
+        }
+        // A hand is not perfectly still while clicking, so only a clear movement counts as dragging.
+        if (!_moved && (to - _pressed).Length < 5) return;
+        _moved = true;
         _center = new(_center.X - (to.X - from.X) / _scale, _center.Y + (to.Y - from.Y) / _scale);
         _drag = to;
         Dragged?.Invoke();
@@ -131,9 +161,10 @@ public sealed class MapView : FrameworkElement
     }
 
     private static readonly Brush Land = B("#F1EFE9"), Water = B("#D5DEE4"), Green = B("#E0E8D6"), Building = B("#CFC8BE"), Ink = B("#1F2A33"),
-        Halo = B("#E8FFFFFF"), GpsBlue = B("#1565C0"), DotFill = B("#263238"), Warn = B("#B3261E");
+        Halo = B("#E8FFFFFF"), GpsBlue = B("#1565C0"), DotFill = B("#263238"), Warn = B("#B3261E"), Picked = B("#FFC400");
     private static readonly Pen GpsRing = P(B("#1565C0"), 1.5), WhitePen = P(Brushes.White, 2), InkPen = P(Ink, 1.5),
-        EstimatedPen = P(Ink, 1.5, true), WarnPen = P(Warn, 2, true), DotPen = P(Brushes.White, .8);
+        EstimatedPen = P(Ink, 1.5, true), WarnPen = P(Warn, 2, true), DotPen = P(Brushes.White, .8),
+        PickedPen = P(Picked, 3), PickedEdge = P(Ink, 5);
     private static readonly Typeface Face = new("Segoe UI"), Bold = new(new("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
     private static Geometry Shape(IReadOnlyList<Pt> pts, bool closed)
@@ -226,6 +257,10 @@ public sealed class MapView : FrameworkElement
 
         foreach (var d in _overlay.Dots) c.DrawEllipse(DotFill, DotPen, ToScreen(d.Pos), d.Point ? 4.5 : 2, d.Point ? 4.5 : 2);
 
+        foreach (var d in _overlay.Dots)
+            if (d.Id == _open) Ring(c, ToScreen(d.Pos), 9);
+            else if (_selected.Contains(d.Id)) c.DrawEllipse(Picked, InkPen, ToScreen(d.Pos), d.Point ? 5 : 3.5, d.Point ? 5 : 3.5);
+
         foreach (var g in _overlay.Gaps)
         {
             var at = ToScreen(g.Pos);
@@ -250,14 +285,18 @@ public sealed class MapView : FrameworkElement
         Label(c, credit, new(ActualWidth - credit.Width - 8, ActualHeight - credit.Height - 4));
     }
 
+    private static void Ring(DrawingContext c, Point at, double r) { c.DrawEllipse(null, PickedEdge, at, r, r); c.DrawEllipse(null, PickedPen, at, r, r); }
+
     private void DrawMarkers(DrawingContext c)
     {
+        _labels.Clear();
         var used = new List<Rect>();
         foreach (var k in _overlay.Markers) { var p = ToScreen(k.Pos); used.Add(new(p.X - 9, p.Y - 9, 18, 18)); }
         foreach (var k in _overlay.Markers)
         {
             var at = ToScreen(k.Pos);
             var fill = new SolidColorBrush(k.Fill); fill.Freeze();
+            if (k.Key == _open) Ring(c, at, 13);
             c.DrawEllipse(fill, k.Estimated ? EstimatedPen : InkPen, at, 9, 9);
             var white = P(k.Estimated ? Ink : Brushes.White, 1.6);
             // Small mast symbol
@@ -272,6 +311,7 @@ public sealed class MapView : FrameworkElement
                 new(new(at.X - size.Width / 2, at.Y - 12 - size.Height), size), new(new(at.X - size.Width / 2, at.Y + 12), size)];
             var box = spots.FirstOrDefault(s => !used.Any(u => u.IntersectsWith(s)) && s.Left >= 0 && s.Right <= ActualWidth, spots[0]);
             used.Add(box);
+            _labels.Add((k, box));
             c.DrawRoundedRectangle(Halo, null, box, 3, 3);
             c.DrawText(title, new(box.X + 4, box.Y + 1));
             if (detail is not null) c.DrawText(detail, new(box.X + 4, box.Y + 1 + title.Height));
