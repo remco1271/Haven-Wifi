@@ -45,7 +45,7 @@ public sealed class NativeWifi : IDisposable
 
     private readonly IntPtr _handle;
     private readonly NotificationCallback _callback; // kept in a field so the garbage collector leaves it alone
-    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<bool>> _waiting = new();
+    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<int>> _waiting = new();
     private readonly object _lock = new();
     private bool _closed;
 
@@ -59,7 +59,8 @@ public sealed class NativeWifi : IDisposable
     private void OnNotification(ref NotificationData d, IntPtr _)
     {
         if (d.Source == SourceAcm && d.Code is ScanComplete or ScanFail && _waiting.TryRemove(d.Interface, out var t))
-            t.TrySetResult(d.Code == ScanComplete);
+            // 0 is success; a failed scan carries a WLAN reason code.
+            t.TrySetResult(d.Code == ScanComplete ? 0 : d.Data != 0 && d.Size >= 4 && Marshal.ReadInt32(d.Data) is not 0 and var reason ? reason : -1);
     }
 
     private static void Check(int code, string what)
@@ -67,7 +68,7 @@ public sealed class NativeWifi : IDisposable
         if (code == 0) return;
         throw new WifiException(code == 5
             ? "Windows blocks Wi-Fi scanning. Turn on Location and allow desktop apps to use it."
-            : $"Could not {what}: {new System.ComponentModel.Win32Exception(code).Message}", code);
+            : $"Could not {what}: {new System.ComponentModel.Win32Exception(code).Message} (Windows error {code})", code);
     }
 
     public IReadOnlyList<Scanner> GetScanners()
@@ -99,9 +100,10 @@ public sealed class NativeWifi : IDisposable
 
         public async Task<AdapterScan> ScanAsync(CancellationToken ct)
         {
-            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             owner._waiting[Id] = done;
             var start = DateTimeOffset.Now;
+            var failure = 0;
             try
             {
                 lock (owner._lock)
@@ -112,14 +114,17 @@ public sealed class NativeWifi : IDisposable
                 // Some USB drivers never report completion; after 8 s use whatever fresh results there are.
                 try
                 {
-                    if (!await done.Task.WaitAsync(TimeSpan.FromSeconds(8), ct)) throw new WifiException("The card reported a failed scan.", -1);
+                    failure = await done.Task.WaitAsync(TimeSpan.FromSeconds(8), ct);
                 }
                 catch (TimeoutException) { }
             }
             finally { owner._waiting.TryRemove(new(Id, done)); }
             var end = DateTimeOffset.Now;
             // The middle of the scan is the best single moment to tie to a position.
-            return new AdapterScan { Adapter = Name, Time = start + (end - start) / 2, Readings = await Task.Run(() => Read(start), ct) };
+            var readings = await Task.Run(() => Read(start), ct);
+            // A scan reported as failed can still have received beacons, for example when Windows scanned at the same time.
+            if (failure != 0 && readings.Count == 0) throw new WifiException($"The card could not finish the scan (reason {failure}).", -1);
+            return new AdapterScan { Adapter = Name, Time = start + (end - start) / 2, Readings = readings };
         }
 
         private unsafe List<BssReading> Read(DateTimeOffset start)

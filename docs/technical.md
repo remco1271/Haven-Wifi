@@ -6,6 +6,8 @@
   `WlanGetNetworkBssList`. Each card scans in its own loop, so two cards give about twice as many samples.
 - Windows also returns networks remembered from earlier scans. `FreshnessFilter` drops them, using the time at which the
   beacon was received. While walking, old results would land in the wrong place.
+- Cards need different pauses between scans. `ScanPacer` doubles the pause when a scan is refused or brings nothing new, and
+  slowly shortens it when scans succeed. Refusals are written to `Documents\HavenWifi\wifi-log.txt`.
 - `BeaconParser` reads channel width, Wi-Fi generation, security, channel load, client count, basic rates and 802.11k/v/r from
   the beacon itself.
 - The Alfa AC1200 is Wi-Fi 5. It receives the beacons of Wi-Fi 6 stations normally, so it is fine for mapping.

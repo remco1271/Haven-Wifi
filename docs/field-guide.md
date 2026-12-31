@@ -56,6 +56,8 @@ weaker than a station, so a very loud station can be received by a phone that it
 | Problem | Solution |
 |---|---|
 | "Windows blocks Wi-Fi scanning" | Switch on Location, see the README. Then press **Refresh** next to Wi-Fi cards |
+| A card says "Busy, trying again" | Normal now and then: the program gives that card more rest between scans |
+| A card says "Keeps failing" | Switch Wi-Fi off and on in Windows, then press **Refresh**. If it stays, look in `Documents\HavenWifi\wifi-log.txt` for the error code |
 | Alfa is not listed | Install the driver for its chip from Alfa, plug it in again, press **Refresh** |
 | "No GPS found" | Look in Device Manager. Windows may install the M8030 as a *sensor* ("u-blox GNSS Location Sensor") without a COM port. Choose Update driver > Browse my computer > Let me pick > **USB Serial Device** |
 | GPS port is in use | Close u-center or other GPS software |

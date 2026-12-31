@@ -40,6 +40,8 @@ public sealed partial class CardViewModel(IWifiScanner scanner) : ObservableObje
     [ObservableProperty] private string _status = "Waiting for first scan";
     [ObservableProperty] private bool _hasError;
     public AdapterScan? Last { get; set; }
+    public ScanPacer Pacer { get; } = new();
+    public DateTimeOffset LastEnd { get; set; }
     public (Pt Pos, DateTimeOffset Time)? LastSaved { get; set; }
 }
 
@@ -314,7 +316,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!card.Enabled) { card.Status = "Off"; await Pause(500); continue; }
             if (await ScanOnceAsync(card) is { } scan && Recording && !Measuring) SaveWalk(card, scan);
-            await Pause(card.HasError ? 3000 : Recording ? 100 : 1500);
+            await Pause(NeedsLocation ? 3000 : Recording ? 20 : 1500);
         }
     }
 
@@ -325,28 +327,49 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try { await card.Lock.WaitAsync(_stop.Token); } catch (OperationCanceledException) { return null; }
         try
         {
+            // Rest the card as long as it needs, also between the scans of one measurement.
+            var rest = card.LastEnd + card.Pacer.Pause - DateTimeOffset.Now;
+            if (rest > TimeSpan.Zero) await Task.Delay(rest, _stop.Token);
             var watch = Stopwatch.StartNew();
             var scan = await card.Scanner.ScanAsync(_stop.Token);
             if (!Cards.Contains(card)) return null;
             card.Last = scan;
             var own = scan.Readings.Count(r => _store.Info.TargetSsids.Contains(r.Ssid));
+            // Nothing at all usually means that the card skipped the scan and only had old results.
+            if (scan.Readings.Count == 0) { ScanFailed(card, "no new results"); return null; }
+            card.Pacer.Succeeded();
             card.HasError = false;
             card.Status = $"{scan.Readings.Count} networks, {own} own ({watch.Elapsed.TotalSeconds:0.0} s)";
             NeedsLocation = false;
             ShowNetworks();
-            // An empty scan says nothing about coverage: more likely the card skipped it.
-            return scan.Readings.Count > 0 ? scan : null;
+            return scan;
         }
         catch (OperationCanceledException) { return null; }
         catch (ObjectDisposedException) { return null; }
         catch (WifiException e)
         {
+            if (!e.NeedsLocationPermission) { ScanFailed(card, e.Message); return null; }
             card.HasError = true;
-            card.Status = e.NeedsLocationPermission ? "Blocked by Windows" : e.Message;
-            if (e.NeedsLocationPermission) { NeedsLocation = true; WifiMessage = e.Message; }
+            card.Status = "Blocked by Windows";
+            NeedsLocation = true; WifiMessage = e.Message;
             return null;
         }
-        finally { card.Lock.Release(); }
+        finally { card.LastEnd = DateTimeOffset.Now; card.Lock.Release(); }
+    }
+
+    /// <summary>A single refused scan is normal. Slow down, try again, and only report it when it keeps happening.</summary>
+    private void ScanFailed(CardViewModel card, string reason)
+    {
+        card.Pacer.Failed();
+        card.HasError = card.Pacer.FailuresInARow >= 5;
+        card.Status = card.HasError ? $"Keeps failing: {reason}" : $"Busy, trying again in {card.Pacer.Pause.TotalSeconds:0.0} s";
+        try
+        {
+            var log = new FileInfo(Path.Combine(_root, "wifi-log.txt"));
+            if (log.Exists && log.Length > 500_000) log.Delete();
+            File.AppendAllText(log.FullName, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {card.Name}  {reason}  recording={Recording} measuring={Measuring} failures={card.Pacer.FailuresInARow} next pause={card.Pacer.Pause.TotalSeconds:0.0}s{Environment.NewLine}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the log must never stop a survey
     }
 
     private void SaveWalk(CardViewModel card, AdapterScan scan)
@@ -416,9 +439,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var scans = new List<AdapterScan>();
             await Task.WhenAll(cards.Select(async c =>
             {
-                for (int i = 0; i < 3; i++)
+                for (int good = 0, tries = 0; good < 3 && tries < 6 && !_stop.IsCancellationRequested; tries++)
                 {
-                    if (await ScanOnceAsync(c) is { } s) scans.Add(s);
+                    if (await ScanOnceAsync(c) is not { } s) continue;
+                    scans.Add(s); good++;
                     MeasureProgress += 100.0 / (3 * cards.Count);
                 }
             }));
